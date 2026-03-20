@@ -1,0 +1,753 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Ring Shooter</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+      user-select: none;
+    }
+
+    body {
+      background: #0a0a1a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Arial', sans-serif;
+    }
+
+    canvas {
+      display: block;
+      touch-action: none;
+    }
+
+    #hud {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 16px;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .hud-box {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.15);
+      border-radius: 10px;
+      padding: 6px 14px;
+      color: #fff;
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 0.5px;
+    }
+
+    .hud-label {
+      font-size: 10px;
+      opacity: 0.6;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      display: block;
+    }
+
+    .hud-value {
+      font-size: 20px;
+      display: block;
+      text-align: center;
+    }
+
+    #lives-display {
+      font-size: 18px;
+      letter-spacing: 3px;
+    }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0,0,0,0.82);
+      z-index: 20;
+      transition: opacity 0.3s;
+    }
+
+    #overlay h1 {
+      font-size: 42px;
+      color: #7ef7ff;
+      text-shadow: 0 0 20px #00d4ff, 0 0 40px #0088ff;
+      margin-bottom: 10px;
+      letter-spacing: 2px;
+    }
+
+    #overlay .subtitle {
+      color: rgba(255,255,255,0.55);
+      font-size: 15px;
+      margin-bottom: 40px;
+      text-align: center;
+      padding: 0 20px;
+    }
+
+    #overlay .score-display {
+      font-size: 28px;
+      color: #ffe94f;
+      margin-bottom: 8px;
+      text-shadow: 0 0 10px #ffaa00;
+    }
+
+    #overlay .best-display {
+      font-size: 16px;
+      color: rgba(255,255,255,0.5);
+      margin-bottom: 40px;
+    }
+
+    #overlay button {
+      background: linear-gradient(135deg, #00c6ff, #0072ff);
+      color: #fff;
+      border: none;
+      border-radius: 50px;
+      padding: 16px 52px;
+      font-size: 20px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      cursor: pointer;
+      box-shadow: 0 0 20px rgba(0,150,255,0.5);
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+
+    #overlay button:active {
+      transform: scale(0.95);
+      box-shadow: 0 0 10px rgba(0,150,255,0.4);
+    }
+
+    #hint {
+      position: fixed;
+      bottom: 24px;
+      left: 0;
+      width: 100%;
+      text-align: center;
+      color: rgba(255,255,255,0.3);
+      font-size: 13px;
+      pointer-events: none;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="hud-box">
+    <span class="hud-label">Score</span>
+    <span class="hud-value" id="score-display">0</span>
+  </div>
+  <div class="hud-box">
+    <span class="hud-label">Wave</span>
+    <span class="hud-value" id="wave-display">1</span>
+  </div>
+  <div class="hud-box">
+    <span class="hud-label">Lives</span>
+    <span class="hud-value" id="lives-display">♥♥♥</span>
+  </div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="hint">Tap to shoot • Drag to aim</div>
+
+<div id="overlay">
+  <h1>RING SHOOTER</h1>
+  <p class="subtitle">Destroy the ghosts before they breach the ring!</p>
+  <div class="score-display" id="final-score" style="display:none"></div>
+  <div class="best-display" id="best-score" style="display:none"></div>
+  <button id="start-btn">PLAY</button>
+</div>
+
+<script>
+(function() {
+  'use strict';
+
+  // ── Canvas setup ─────────────────────────────────────────────────────────────
+  const canvas = document.getElementById('gameCanvas');
+  const ctx    = canvas.getContext('2d');
+
+  let W, H, CX, CY, RING_R, GUN_LEN;
+
+  function resize() {
+    W  = window.innerWidth;
+    H  = window.innerHeight;
+    canvas.width  = W;
+    canvas.height = H;
+    CX     = W / 2;
+    CY     = H / 2;
+    RING_R = Math.min(W, H) * 0.28;
+    GUN_LEN = RING_R * 0.22;
+  }
+  resize();
+  window.addEventListener('resize', () => { resize(); });
+
+  // ── Game state ────────────────────────────────────────────────────────────────
+  const GHOST_RADIUS    = 18;
+  const BULLET_SPEED    = 10;
+  const GHOST_BASE_SPD  = 0.6;
+  const MAX_LIVES       = 3;
+  const SHOOT_COOLDOWN  = 280; // ms
+
+  let score, lives, wave, gameRunning, lastShot;
+  let gunAngle; // radians, 0 = right
+  let ghosts, bullets, particles, floatingTexts;
+  let spawnTimer, spawnInterval, ghostsThisWave, ghostsSpawned, ghostsKilled;
+  let bestScore = 0;
+  let touchStartX, touchStartY, touchStartAngle;
+  let isDragging = false;
+
+  // ── Overlay elements ──────────────────────────────────────────────────────────
+  const overlay    = document.getElementById('overlay');
+  const startBtn   = document.getElementById('start-btn');
+  const finalScore = document.getElementById('final-score');
+  const bestScoreEl = document.getElementById('best-score');
+  const scoreEl    = document.getElementById('score-display');
+  const waveEl     = document.getElementById('wave-display');
+  const livesEl    = document.getElementById('lives-display');
+
+  // ── Helpers ───────────────────────────────────────────────────────────────────
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function angleDiff(a, b) {
+    let d = (b - a) % (Math.PI * 2);
+    if (d > Math.PI)  d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  }
+  function rnd(min, max) { return Math.random() * (max - min) + min; }
+  function rndInt(min, max) { return Math.floor(rnd(min, max + 1)); }
+  function dist(ax, ay, bx, by) { return Math.hypot(ax - bx, ay - by); }
+
+  function livesHtml(n) {
+    return '♥'.repeat(n) + '<span style="opacity:0.2">' + '♥'.repeat(MAX_LIVES - n) + '</span>';
+  }
+
+  // ── Ghost factory ─────────────────────────────────────────────────────────────
+  function spawnGhost() {
+    const spawnDist = Math.min(W, H) * 0.56;
+    const angle     = rnd(0, Math.PI * 2);
+    const speed     = GHOST_BASE_SPD + wave * 0.12 + Math.random() * 0.3;
+    const wobble    = rnd(0.04, 0.12);
+    const hue       = rndInt(200, 320);
+    const scale     = rnd(0.8, 1.3);
+    return {
+      x: CX + Math.cos(angle) * spawnDist,
+      y: CY + Math.sin(angle) * spawnDist,
+      vx: -Math.cos(angle) * speed,
+      vy: -Math.sin(angle) * speed,
+      angle,
+      wobble,
+      wobbleT: rnd(0, Math.PI * 2),
+      hue,
+      scale,
+      hp: wave > 5 && Math.random() < 0.2 ? 2 : 1,
+      flash: 0,
+      opacity: 0,
+      alive: true,
+    };
+  }
+
+  // ── Particle factory ──────────────────────────────────────────────────────────
+  function burst(x, y, hue, count) {
+    for (let i = 0; i < count; i++) {
+      const a = rnd(0, Math.PI * 2);
+      const s = rnd(1.5, 5);
+      particles.push({
+        x, y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s,
+        r: rnd(2, 5),
+        alpha: 1,
+        hue: hue + rndInt(-20, 20),
+        decay: rnd(0.025, 0.055),
+      });
+    }
+  }
+
+  function floatText(x, y, text, color) {
+    floatingTexts.push({ x, y, text, color, alpha: 1.0, vy: -1.2 });
+  }
+
+  // ── Init / restart ────────────────────────────────────────────────────────────
+  function startGame() {
+    score          = 0;
+    lives          = MAX_LIVES;
+    wave           = 1;
+    gunAngle       = -Math.PI / 2;
+    ghosts         = [];
+    bullets        = [];
+    particles      = [];
+    floatingTexts  = [];
+    lastShot       = 0;
+    spawnInterval  = 2200;
+    spawnTimer     = 0;
+    ghostsThisWave = 6;
+    ghostsSpawned  = 0;
+    ghostsKilled   = 0;
+    gameRunning    = true;
+
+    scoreEl.textContent = '0';
+    waveEl.textContent  = '1';
+    livesEl.innerHTML   = livesHtml(MAX_LIVES);
+
+    overlay.style.display = 'none';
+    requestAnimationFrame(loop);
+  }
+
+  function endGame() {
+    gameRunning = false;
+    if (score > bestScore) bestScore = score;
+
+    overlay.style.display = 'flex';
+    const h1 = overlay.querySelector('h1');
+    h1.textContent = 'GAME OVER';
+    overlay.querySelector('.subtitle').textContent = 'The ghosts have breached the ring!';
+    finalScore.style.display = 'block';
+    finalScore.textContent   = 'Score: ' + score;
+    bestScoreEl.style.display = 'block';
+    bestScoreEl.textContent   = 'Best: ' + bestScore;
+    startBtn.textContent      = 'PLAY AGAIN';
+  }
+
+  // ── Shooting ──────────────────────────────────────────────────────────────────
+  function shoot() {
+    const now = Date.now();
+    if (now - lastShot < SHOOT_COOLDOWN) return;
+    lastShot = now;
+
+    // Muzzle position on the ring
+    const mx = CX + Math.cos(gunAngle) * (RING_R + GUN_LEN);
+    const my = CY + Math.sin(gunAngle) * (RING_R + GUN_LEN);
+
+    bullets.push({
+      x: mx,
+      y: my,
+      vx: Math.cos(gunAngle) * BULLET_SPEED,
+      vy: Math.sin(gunAngle) * BULLET_SPEED,
+      alive: true,
+      age: 0,
+    });
+
+    burst(mx, my, 60, 5);
+  }
+
+  // ── Wave logic ────────────────────────────────────────────────────────────────
+  function nextWave() {
+    wave++;
+    ghostsThisWave  = 6 + wave * 2;
+    ghostsSpawned   = 0;
+    ghostsKilled    = 0;
+    spawnInterval   = Math.max(800, 2200 - wave * 120);
+    spawnTimer      = 0;
+
+    waveEl.textContent = wave;
+    floatText(CX, CY - RING_R * 0.6, 'WAVE ' + wave, '#7ef7ff');
+  }
+
+  // ── Main loop ─────────────────────────────────────────────────────────────────
+  let lastTime = 0;
+  function loop(ts) {
+    if (!gameRunning) return;
+    const dt = Math.min(ts - lastTime, 50);
+    lastTime = ts;
+
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  function update(dt) {
+    // Spawn ghosts
+    spawnTimer += dt;
+    if (ghostsSpawned < ghostsThisWave && spawnTimer >= spawnInterval) {
+      spawnTimer = 0;
+      ghosts.push(spawnGhost());
+      ghostsSpawned++;
+    }
+
+    // Update ghosts
+    for (const g of ghosts) {
+      if (!g.alive) continue;
+      g.wobbleT += 0.06;
+      const wobbleX = Math.cos(g.wobbleT + Math.PI / 2) * g.wobble * 10;
+      const wobbleY = Math.sin(g.wobbleT) * g.wobble * 10;
+      g.x += g.vx + wobbleX * 0.1;
+      g.y += g.vy + wobbleY * 0.1;
+      g.opacity = Math.min(1, g.opacity + 0.04);
+      g.flash   = Math.max(0, g.flash - 0.1);
+
+      // Reached the ring?
+      if (dist(g.x, g.y, CX, CY) < RING_R - GHOST_RADIUS * g.scale * 0.5) {
+        g.alive = false;
+        burst(g.x, g.y, g.hue, 18);
+        lives--;
+        livesEl.innerHTML = livesHtml(Math.max(0, lives));
+        if (lives <= 0) { endGame(); return; }
+      }
+    }
+
+    // Update bullets
+    for (const b of bullets) {
+      if (!b.alive) continue;
+      b.x += b.vx;
+      b.y += b.vy;
+      b.age++;
+      // Off-screen
+      if (b.x < -50 || b.x > W + 50 || b.y < -50 || b.y > H + 50 || b.age > 120) {
+        b.alive = false;
+      }
+    }
+
+    // Collision detection
+    for (const b of bullets) {
+      if (!b.alive) continue;
+      for (const g of ghosts) {
+        if (!g.alive) continue;
+        if (dist(b.x, b.y, g.x, g.y) < GHOST_RADIUS * g.scale + 5) {
+          b.alive = false;
+          g.hp--;
+          g.flash = 1;
+          if (g.hp <= 0) {
+            g.alive = false;
+            const pts = Math.ceil(10 * wave * g.scale);
+            score += pts;
+            scoreEl.textContent = score;
+            ghostsKilled++;
+            burst(g.x, g.y, g.hue, 22);
+            floatText(g.x, g.y - 10, '+' + pts, '#ffe94f');
+          } else {
+            burst(g.x, g.y, g.hue, 8);
+          }
+          break;
+        }
+      }
+    }
+
+    // Particles
+    for (const p of particles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.92;
+      p.vy *= 0.92;
+      p.alpha -= p.decay;
+    }
+
+    // Floating texts
+    for (const ft of floatingTexts) {
+      ft.y  += ft.vy;
+      ft.alpha -= 0.018;
+    }
+
+    // Prune dead objects
+    ghosts        = ghosts.filter(g  => g.alive);
+    bullets       = bullets.filter(b  => b.alive);
+    particles     = particles.filter(p => p.alpha > 0);
+    floatingTexts = floatingTexts.filter(ft => ft.alpha > 0);
+
+    // Wave complete?
+    if (ghostsSpawned >= ghostsThisWave && ghosts.length === 0) {
+      nextWave();
+    }
+  }
+
+  // ── Drawing ───────────────────────────────────────────────────────────────────
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    drawBackground();
+    drawRing();
+    drawParticles();
+    drawGhosts();
+    drawBullets();
+    drawGun();
+    drawFloatingTexts();
+  }
+
+  function drawBackground() {
+    // Subtle radial glow behind ring
+    const grad = ctx.createRadialGradient(CX, CY, 0, CX, CY, RING_R * 1.8);
+    grad.addColorStop(0,   'rgba(0,80,160,0.12)');
+    grad.addColorStop(0.5, 'rgba(0,40,100,0.06)');
+    grad.addColorStop(1,   'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function drawRing() {
+    // Outer glow
+    ctx.save();
+    ctx.shadowColor = '#00d4ff';
+    ctx.shadowBlur  = 18;
+    ctx.beginPath();
+    ctx.arc(CX, CY, RING_R, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(0,180,255,0.6)';
+    ctx.lineWidth   = 3;
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner fill tint
+    const inner = ctx.createRadialGradient(CX, CY, 0, CX, CY, RING_R);
+    inner.addColorStop(0,   'rgba(0,60,140,0.15)');
+    inner.addColorStop(0.7, 'rgba(0,40,100,0.08)');
+    inner.addColorStop(1,   'rgba(0,0,0,0)');
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.arc(CX, CY, RING_R, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tick marks on ring
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,200,255,0.3)';
+    ctx.lineWidth   = 1.5;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const len = i % 3 === 0 ? 8 : 4;
+      ctx.beginPath();
+      ctx.moveTo(CX + Math.cos(a) * (RING_R - len), CY + Math.sin(a) * (RING_R - len));
+      ctx.lineTo(CX + Math.cos(a) * RING_R,          CY + Math.sin(a) * RING_R);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Center dot
+    ctx.beginPath();
+    ctx.arc(CX, CY, 4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,200,255,0.5)';
+    ctx.fill();
+  }
+
+  function drawGun() {
+    const baseX = CX + Math.cos(gunAngle) * RING_R;
+    const baseY = CY + Math.sin(gunAngle) * RING_R;
+    const tipX  = CX + Math.cos(gunAngle) * (RING_R + GUN_LEN);
+    const tipY  = CY + Math.sin(gunAngle) * (RING_R + GUN_LEN);
+
+    // Barrel glow
+    ctx.save();
+    ctx.shadowColor = '#00ffcc';
+    ctx.shadowBlur  = 12;
+
+    // Barrel body
+    ctx.beginPath();
+    ctx.moveTo(baseX, baseY);
+    ctx.lineTo(tipX,  tipY);
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth   = 5;
+    ctx.lineCap     = 'round';
+    ctx.stroke();
+
+    // Shooter base (circle on ring)
+    ctx.beginPath();
+    ctx.arc(baseX, baseY, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#00ffcc';
+    ctx.fill();
+
+    ctx.restore();
+
+    // Aim line (dashed)
+    ctx.save();
+    ctx.setLineDash([6, 10]);
+    ctx.globalAlpha = 0.18;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX + Math.cos(gunAngle) * 220, tipY + Math.sin(gunAngle) * 220);
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth   = 1.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawGhosts() {
+    for (const g of ghosts) {
+      ctx.save();
+      ctx.globalAlpha = g.opacity;
+      ctx.translate(g.x, g.y);
+      ctx.scale(g.scale, g.scale);
+
+      const r     = GHOST_RADIUS;
+      const wob   = Math.sin(g.wobbleT) * 2;
+      const flash = g.flash;
+
+      // Glow
+      ctx.shadowColor = `hsl(${g.hue}, 100%, 70%)`;
+      ctx.shadowBlur  = 14 + wob;
+
+      // Body
+      ctx.beginPath();
+      ctx.moveTo(-r, 0);
+      ctx.bezierCurveTo(-r, -r * 1.5, r, -r * 1.5, r, 0);
+      // Wavy bottom
+      const waveY = wob;
+      ctx.bezierCurveTo(r,  r * 0.6 + waveY, r * 0.5, r * 0.4, r * 0.33, r * 0.7 + waveY * 0.5);
+      ctx.bezierCurveTo(r * 0.2, r * 0.4, 0, r * 0.6 + waveY, 0, r * 0.7 + waveY * 0.5);
+      ctx.bezierCurveTo(0, r * 0.4, -r * 0.2, r * 0.4, -r * 0.33, r * 0.7 + waveY * 0.5);
+      ctx.bezierCurveTo(-r * 0.5, r * 0.4, -r, r * 0.6 + waveY, -r, 0);
+      ctx.closePath();
+
+      const bodyColor = flash > 0
+        ? `rgba(255,255,255,${flash})`
+        : `hsla(${g.hue}, 80%, 72%, 0.88)`;
+      ctx.fillStyle = bodyColor;
+      ctx.fill();
+
+      // Eyes
+      ctx.shadowBlur = 0;
+      ctx.fillStyle  = '#fff';
+      ctx.beginPath(); ctx.ellipse(-r * 0.35, -r * 0.25, r * 0.2, r * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse( r * 0.35, -r * 0.25, r * 0.2, r * 0.22, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#111';
+      ctx.beginPath(); ctx.ellipse(-r * 0.35, -r * 0.23, r * 0.1, r * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse( r * 0.35, -r * 0.23, r * 0.1, r * 0.13, 0, 0, Math.PI * 2); ctx.fill();
+
+      // HP pips
+      if (g.hp > 1) {
+        ctx.fillStyle = '#ffe94f';
+        ctx.shadowColor = '#ffaa00';
+        ctx.shadowBlur  = 6;
+        ctx.beginPath(); ctx.arc(0, -r * 1.55, 4, 0, Math.PI * 2); ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawBullets() {
+    for (const b of bullets) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (120 - b.age) / 30);
+      ctx.shadowColor = '#00ffcc';
+      ctx.shadowBlur  = 10;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = '#00ffcc';
+      ctx.fill();
+
+      // Tail
+      ctx.globalAlpha *= 0.3;
+      ctx.beginPath();
+      ctx.arc(b.x - b.vx * 1.5, b.y - b.vy * 1.5, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#00ffcc';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawParticles() {
+    for (const p of particles) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, p.alpha);
+      ctx.fillStyle   = `hsl(${p.hue}, 100%, 65%)`;
+      ctx.shadowColor = `hsl(${p.hue}, 100%, 65%)`;
+      ctx.shadowBlur  = 6;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawFloatingTexts() {
+    for (const ft of floatingTexts) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, ft.alpha);
+      ctx.fillStyle   = ft.color;
+      ctx.shadowColor = ft.color;
+      ctx.shadowBlur  = 8;
+      ctx.font        = 'bold 20px Arial';
+      ctx.textAlign   = 'center';
+      ctx.fillText(ft.text, ft.x, ft.y);
+      ctx.restore();
+    }
+  }
+
+  // ── Input handling ────────────────────────────────────────────────────────────
+  function getAngleFromCenter(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left - CX;
+    const y = clientY - rect.top  - CY;
+    return Math.atan2(y, x);
+  }
+
+  canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (!gameRunning) return;
+    const touch = e.changedTouches[0];
+    touchStartX     = touch.clientX;
+    touchStartY     = touch.clientY;
+    touchStartAngle = gunAngle;
+    isDragging      = false;
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    if (!gameRunning) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - touchStartX;
+    const dy = touch.clientY - touchStartY;
+    if (!isDragging && Math.hypot(dx, dy) > 8) isDragging = true;
+
+    if (isDragging) {
+      gunAngle = getAngleFromCenter(touch.clientX, touch.clientY);
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    if (!gameRunning) return;
+    if (!isDragging) {
+      const touch = e.changedTouches[0];
+      gunAngle = getAngleFromCenter(touch.clientX, touch.clientY);
+      shoot();
+    }
+    isDragging = false;
+  }, { passive: false });
+
+  // Mouse support (desktop)
+  canvas.addEventListener('mousemove', (e) => {
+    if (!gameRunning) return;
+    gunAngle = getAngleFromCenter(e.clientX, e.clientY);
+  });
+
+  canvas.addEventListener('click', (e) => {
+    if (!gameRunning) return;
+    gunAngle = getAngleFromCenter(e.clientX, e.clientY);
+    shoot();
+  });
+
+  function resetOverlay() {
+    overlay.querySelector('h1').textContent = 'RING SHOOTER';
+    overlay.querySelector('.subtitle').textContent = 'Destroy the ghosts before they breach the ring!';
+  }
+
+  startBtn.addEventListener('click', () => {
+    resetOverlay();
+    startGame();
+  });
+
+  startBtn.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    resetOverlay();
+    startGame();
+  });
+
+})();
+</script>
+</body>
+</html>
